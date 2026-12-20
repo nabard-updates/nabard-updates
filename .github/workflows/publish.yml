@@ -1,0 +1,53 @@
+name: Publish Nabard
+
+on:
+  push:
+    branches: [main]
+    paths: ['Nabard*.txt']
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency: nabard-release
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - name: Verify and publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+
+          file=$(ls -1 Nabard*.txt | grep -E '^Nabard[1-9][0-9]{1,8}\.txt$' | sort -V | tail -1)
+          n=${file#Nabard}
+          n=${n%.txt}
+
+          base64 -d "$file" > Nabard.apk
+
+          if [[ $n == 66 ]]; then
+            echo '21f9648d53061b48c5b47b53d855bc9304ba81d5c768520d512a841637d7c063  Nabard.apk' | sha256sum -c -
+          fi
+
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+
+          "$tools/apksigner" verify --print-certs Nabard.apk > certs
+
+          grep -Fq 'certificate SHA-256 digest: 2363ba6431cd86f97eee2830cf88a6f26b903bf30ab3c1e8f79acaa052d8a269' certs
+
+          "$tools/aapt" dump badging Nabard.apk > metadata
+
+          grep -Fq "package: name='game.nabrd39.release' versionCode='$n'" metadata
+
+          latest=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+
+          [[ $latest =~ ^v[0-9]+$ ]] && (( n > ${latest#v} )) || exit 1
+
+          gh release create "v$n" Nabard.apk --target "$GITHUB_SHA" --latest --title "نبرد پنهان $((n/10)).$((n%10))" --notes 'نسخه جدید بازی نبرد پنهان'
